@@ -1,6 +1,7 @@
 rootProject.name = "AllInStats"
 
 include(":core")
+include(":game:26.4.1")
 include(":game:26.3")
 include(":game:26.2")
 include(":game:26.1")

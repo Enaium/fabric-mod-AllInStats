@@ -180,13 +180,24 @@ object ImPlotChart {
         data.series.forEachIndexed { index, series ->
             val color = color(index)
             val label = StatNames.seriesLabel(series, group, showSource, showKey)
-            val width = ImGui.calcTextSize("\u25A0  $label").x + 24f
+            val swatch = ImGui.getTextLineHeight()
+            val width = ImGui.calcTextSize(label).x + swatch + 24f
             if (used > 0f && used + width > available) {
                 used = 0f
             } else if (used > 0f) {
                 ImGui.sameLine()
             }
-            ImGui.textColored(color[0], color[1], color[2], 1f, "\u25A0")
+            // the colour is a drawn rectangle, a glyph outside of the ranges of the atlas is drawn as `?`
+            val x = ImGui.getCursorScreenPosX()
+            val y = ImGui.getCursorScreenPosY()
+            ImGui.getWindowDrawList().addRectFilled(
+                x,
+                y + swatch * 0.15f,
+                x + swatch,
+                y + swatch * 0.85f,
+                ImGui.getColorU32(color[0], color[1], color[2], 1f)
+            )
+            ImGui.dummy(swatch + 4f, swatch)
             ImGui.sameLine()
             ImGui.textUnformatted(label)
             used += width

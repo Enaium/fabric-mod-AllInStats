@@ -14,6 +14,10 @@ dependencies {
     implementation(libs.imgui.java.natives.linux)
     implementation(libs.imgui.java.natives.macos)
 
+    // The api of the ImGui integration, the mod brings it at runtime, the tests need it to load the font.
+    compileOnly(libs.fabric.gui.imgui.api)
+    testImplementation(libs.fabric.gui.imgui.api)
+
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.h2.driver)

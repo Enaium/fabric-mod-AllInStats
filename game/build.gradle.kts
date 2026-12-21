@@ -18,6 +18,6 @@ subprojects {
 
     dependencies.add(
         if (disableObfuscation) "implementation" else "modImplementation",
-        "cn.enaium:fabric-gui-imgui:${minecraftVersion}+"
+        "cn.enaium:fabric-gui-imgui:${minecraftVersion}+:mc"
     )
 }
