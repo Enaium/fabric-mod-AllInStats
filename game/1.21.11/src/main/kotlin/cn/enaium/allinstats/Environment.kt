@@ -22,9 +22,14 @@
 
 package cn.enaium.allinstats
 
+import cn.enaium.allinstats.model.StatSource
+import cn.enaium.allinstats.model.StatType
 import net.minecraft.block.BlockState
 import net.minecraft.entity.Entity
+import net.minecraft.entity.LivingEntity
+import net.minecraft.entity.damage.DamageSource
 import net.minecraft.entity.player.PlayerEntity
+import net.minecraft.server.network.ServerPlayerEntity
 import net.minecraft.item.ItemStack
 import net.minecraft.registry.Registries
 import net.minecraft.server.MinecraftServer
@@ -41,7 +46,8 @@ object Environment {
 
     fun blockId(state: BlockState): String = Registries.BLOCK.getId(state.block).toString()
 
-    fun entityId(entity: Entity): String = Registries.ENTITY_TYPE.getId(entity.type).toString()
+    fun entityId(entity: Entity): String =
+        Registries.ENTITY_TYPE.getId(entity.type)?.toString() ?: entity.javaClass.simpleName
 
     /**
      * The save of the running server, every world is tracked on its own.
@@ -60,6 +66,35 @@ object Environment {
     fun registerPlayers(server: MinecraftServer) {
         server.playerManager.playerList.forEach { player ->
             AllInStats.player(playerUuid(player), playerName(player))
+        }
+    }
+
+    /**
+     * Counts what a player killed and what killed a player. The death of a player is not chained to
+     * the death of a living entity in this version, the player is reported by its own class.
+     */
+    fun killed(victim: LivingEntity, source: DamageSource) {
+        if (victim.getEntityWorld().isClient()) {
+            return
+        }
+        val attacker = source.getAttacker()
+        if (attacker is ServerPlayerEntity) {
+            AllInStats.record(
+                StatType.ENTITY_KILLED,
+                entityId(victim),
+                StatSource.NONE,
+                1L,
+                playerUuid(attacker)
+            )
+        }
+        if (victim is ServerPlayerEntity && attacker != null && attacker !is PlayerEntity) {
+            AllInStats.record(
+                StatType.ENTITY_KILLED_BY,
+                entityId(attacker),
+                StatSource.NONE,
+                1L,
+                playerUuid(victim)
+            )
         }
     }
 }

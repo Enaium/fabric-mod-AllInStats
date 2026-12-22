@@ -28,16 +28,18 @@ import cn.enaium.allinstats.model.StatSource;
 import cn.enaium.allinstats.model.StatType;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Prediction;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Items that are thrown away by a player. Every item a server player drops goes through this method,
- * a mob that dies drops its loot somewhere else.
+ * The events that have to be hooked on the player of the server itself: every item a server player
+ * drops goes through this method and the death does not call the method of the living entity.
  *
  * @author Enaium
  */
@@ -59,5 +61,10 @@ public class ServerPlayerMixin {
                 stack.getCount(),
                 Environment.INSTANCE.playerUuid(player)
         );
+    }
+
+    @Inject(method = "die(Lnet/minecraft/world/damagesource/DamageSource;)V", at = @At("HEAD"))
+    private void allinstats$die(DamageSource source, CallbackInfo ci) {
+        Environment.INSTANCE.killed((ServerPlayer) (Object) this, source);
     }
 }

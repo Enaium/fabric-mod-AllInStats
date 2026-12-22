@@ -47,6 +47,10 @@ import java.util.function.Consumer;
 public class ItemStackMixin {
     @Unique
     private String allinstats$damagedItem;
+    @Unique
+    private int allinstats$damageBefore;
+    @Unique
+    private int allinstats$maxDamage;
 
     @Inject(method = "damage(ILnet/minecraft/entity/LivingEntity;Ljava/util/function/Consumer;)V", at = @At("HEAD"))
     private void allinstats$beforeDamage(int amount, LivingEntity entity, Consumer<LivingEntity> breakCallback, CallbackInfo ci) {
@@ -59,7 +63,10 @@ public class ItemStackMixin {
             allinstats$damagedItem = null;
             return;
         }
-        allinstats$damagedItem = Environment.INSTANCE.itemId(stack);
+        final ItemStack damaged = (ItemStack) (Object) this;
+        allinstats$damagedItem = Environment.INSTANCE.itemId(damaged);
+        allinstats$damageBefore = damaged.getDamage();
+        allinstats$maxDamage = damaged.getMaxDamage();
     }
 
     @Inject(method = "damage(ILnet/minecraft/entity/LivingEntity;Ljava/util/function/Consumer;)V", at = @At("RETURN"))
@@ -71,8 +78,17 @@ public class ItemStackMixin {
         }
         final ServerPlayerEntity player = (ServerPlayerEntity) entity;
         final String uuid = Environment.INSTANCE.playerUuid(player);
-        AllInStats.record(StatType.TOOL_USED, item, StatSource.NONE, amount, uuid);
-        if (((ItemStack) (Object) this).isEmpty()) {
+        final ItemStack damaged = (ItemStack) (Object) this;
+        final boolean broken = damaged.isEmpty();
+        // the durability that was actually used, a tool in creative mode or with unbreaking loses
+        // less (or nothing) than the amount that was passed to the method
+        final int used = broken
+                ? Math.max(1, allinstats$maxDamage - allinstats$damageBefore)
+                : damaged.getDamage() - allinstats$damageBefore;
+        if (used > 0) {
+            AllInStats.record(StatType.TOOL_USED, item, StatSource.NONE, (long) used, uuid);
+        }
+        if (broken) {
             AllInStats.record(StatType.TOOL_BROKEN, item, StatSource.NONE, 1L, uuid);
         }
     }

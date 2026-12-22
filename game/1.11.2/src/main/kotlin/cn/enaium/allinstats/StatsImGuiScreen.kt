@@ -52,6 +52,17 @@ class StatsImGuiScreen(private val parent: Screen?) : Screen(), ImGuiRenderable,
         ClientEnvironment.openVanillaStatistics()
     }
 
+    /**
+     * Escape returns to the pause menu, the screen of this version closes itself without asking.
+     */
+    override fun keyPressed(typedChar: Char, keyCode: Int) {
+        if (keyCode == 1) {
+            close()
+        } else {
+            super.keyPressed(typedChar, keyCode)
+        }
+    }
+
     override fun close() {
         MinecraftClient.getInstance().setScreen(parent)
     }

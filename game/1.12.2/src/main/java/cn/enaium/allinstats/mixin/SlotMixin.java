@@ -29,6 +29,7 @@ import cn.enaium.allinstats.model.StatType;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.entity.player.ServerPlayerEntity;
+import net.minecraft.inventory.CraftingInventory;
 import net.minecraft.inventory.slot.CraftingResultSlot;
 import net.minecraft.inventory.slot.Slot;
 import net.minecraft.item.ItemStack;
@@ -52,16 +53,13 @@ public class SlotMixin {
             return;
         }
         final Slot slot = (Slot) (Object) this;
-        if (slot.inventory instanceof PlayerInventory) {
+        if (slot.inventory instanceof PlayerInventory || slot.inventory instanceof CraftingInventory) {
             return;
         }
-        final StatSource source = slot instanceof CraftingResultSlot
-                ? StatSource.CRAFT
-                : StatSource.CONTAINER;
         AllInStats.record(
                 StatType.ITEM_ACQUIRED,
                 Environment.INSTANCE.itemId(stack),
-                source,
+                StatSource.CONTAINER,
                 stack.getCount(),
                 Environment.INSTANCE.playerUuid(player)
         );

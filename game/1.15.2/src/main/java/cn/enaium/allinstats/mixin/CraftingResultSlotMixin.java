@@ -26,32 +26,33 @@ import cn.enaium.allinstats.AllInStats;
 import cn.enaium.allinstats.Environment;
 import cn.enaium.allinstats.model.StatSource;
 import cn.enaium.allinstats.model.StatType;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.item.ItemStack;
+import net.minecraft.container.CraftingResultSlot;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Items that are thrown away by a player.
+ * The result of a crafting table is taken out here. This version lets the crafting result slot
+ * replace the taking method of the slot instead of calling it, so the taking of the result is
+ * counted on its own, otherwise crafting would not be counted at all.
  *
  * @author Enaium
  */
-@Mixin(Player.class)
-public class PlayerMixin {
-    @Inject(method = "drop(Lnet/minecraft/world/item/ItemStack;Z)Lnet/minecraft/world/entity/item/ItemEntity;", at = @At("HEAD"))
-    private void allinstats$drop(ItemStack stack, boolean throwRandomly, CallbackInfoReturnable<ItemEntity> cir) {
-        final Player player = (Player) (Object) this;
-        if (!(player instanceof ServerPlayer) || stack.isEmpty()) {
+@Mixin(CraftingResultSlot.class)
+public class CraftingResultSlotMixin {
+    @Inject(method = "onTakeItem", at = @At("HEAD"))
+    private void allinstats$onTakeItem(PlayerEntity player, ItemStack stack, CallbackInfoReturnable<ItemStack> cir) {
+        if (!(player instanceof ServerPlayerEntity) || stack.isEmpty()) {
             return;
         }
         AllInStats.record(
-                StatType.ITEM_DROPPED,
+                StatType.ITEM_ACQUIRED,
                 Environment.INSTANCE.itemId(stack),
-                StatSource.NONE,
+                StatSource.CRAFT,
                 stack.getCount(),
                 Environment.INSTANCE.playerUuid(player)
         );

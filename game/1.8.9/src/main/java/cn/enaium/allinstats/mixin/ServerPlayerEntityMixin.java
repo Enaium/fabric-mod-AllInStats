@@ -22,38 +22,24 @@
 
 package cn.enaium.allinstats.mixin;
 
-import cn.enaium.allinstats.AllInStats;
 import cn.enaium.allinstats.Environment;
-import cn.enaium.allinstats.model.StatSource;
-import cn.enaium.allinstats.model.StatType;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.player.ServerPlayerEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Items that are thrown away by a player.
+ * A player that dies is counted here. `ServerPlayerEntity.onKilled` of this version does not call the
+ * method of the living entity, so the player has to be hooked on its own.
  *
  * @author Enaium
  */
-@Mixin(Player.class)
-public class PlayerMixin {
-    @Inject(method = "drop(Lnet/minecraft/world/item/ItemStack;Z)Lnet/minecraft/world/entity/item/ItemEntity;", at = @At("HEAD"))
-    private void allinstats$drop(ItemStack stack, boolean throwRandomly, CallbackInfoReturnable<ItemEntity> cir) {
-        final Player player = (Player) (Object) this;
-        if (!(player instanceof ServerPlayer) || stack.isEmpty()) {
-            return;
-        }
-        AllInStats.record(
-                StatType.ITEM_DROPPED,
-                Environment.INSTANCE.itemId(stack),
-                StatSource.NONE,
-                stack.getCount(),
-                Environment.INSTANCE.playerUuid(player)
-        );
+@Mixin(ServerPlayerEntity.class)
+public class ServerPlayerEntityMixin {
+    @Inject(method = "onKilled(Lnet/minecraft/entity/damage/DamageSource;)V", at = @At("HEAD"))
+    private void allinstats$onKilled(DamageSource source, CallbackInfo ci) {
+        Environment.INSTANCE.killed((ServerPlayerEntity) (Object) this, source);
     }
 }

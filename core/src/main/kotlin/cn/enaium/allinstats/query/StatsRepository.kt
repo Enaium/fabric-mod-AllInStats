@@ -30,8 +30,10 @@ import cn.enaium.allinstats.model.StatType
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 
 /**
@@ -236,7 +238,13 @@ class StatsRepository(private val db: StatsDatabase) {
          */
         fun sourceFilter(group: StatGroup, selected: Collection<StatSource>): List<String>? {
             val sources = if (group.sourceSelectable) selected else group.sources
-            return sources.map { it.id }.distinct().takeIf { it.isNotEmpty() }
+            val ids = sources.mapTo(LinkedHashSet()) { it.id }
+            // the counters of the category that are not recorded with a source (the dropped items
+            // of the item category) would be filtered out otherwise
+            if (group.types.any { !it.hasSource }) {
+                ids.add(StatSource.NONE.id)
+            }
+            return ids.takeIf { it.isNotEmpty() }?.toList()
         }
 
         fun format(time: Long, granularity: Granularity, zone: ZoneId = ZoneId.systemDefault()): String {
@@ -260,7 +268,12 @@ object Buckets {
     fun start(time: Long, granularity: Granularity, zone: ZoneId = ZoneId.systemDefault()): Long =
         when (granularity) {
             Granularity.MINUTE -> time / 60_000L * 60_000L
-            Granularity.HOUR -> time / 3_600_000L * 3_600_000L
+            // the hour of the local calendar, a zone whose offset is not a whole hour starts its
+            // hours at :30 or :45 of the epoch hour
+            Granularity.HOUR -> Instant.ofEpochMilli(time).atZone(zone)
+                .truncatedTo(ChronoUnit.HOURS)
+                .toInstant()
+                .toEpochMilli()
             else -> dateOf(time, zone)
                 .let {
                     when (granularity) {
@@ -291,11 +304,13 @@ object TimeAxis {
     private val SECOND = DateTimeFormatter.ofPattern("HH:mm:ss")
     private val DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd")
     private val MONTH = DateTimeFormatter.ofPattern("yyyy-MM")
+    private val YEAR = DateTimeFormatter.ofPattern("yyyy")
 
     private const val SECOND_MILLIS = 1_000L
     private const val MINUTE_MILLIS = 60 * SECOND_MILLIS
     private const val HOUR_MILLIS = 60 * MINUTE_MILLIS
     private const val DAY_MILLIS = 24 * HOUR_MILLIS
+    private const val MAX_TICKS = 40
 
     /**
      * The label of a bucket of the given granularity, a zoomed axis of month buckets has to show
@@ -305,7 +320,91 @@ object TimeAxis {
         Granularity.MINUTE -> 0 to MINUTE
         Granularity.HOUR -> 1 to MINUTE
         Granularity.DAY, Granularity.WEEK -> 2 to DAY
-        Granularity.MONTH, Granularity.YEAR -> 3 to MONTH
+        Granularity.MONTH -> 3 to MONTH
+        Granularity.YEAR -> 4 to YEAR
+    }
+
+    private class Plan(val times: List<Long>, val formatter: DateTimeFormatter, val rank: Int)
+
+    private fun plan(from: Long, to: Long, zone: ZoneId): Plan {
+        val span = to - from
+        return when {
+            span <= 2 * MINUTE_MILLIS -> Plan(every(from, to, 10 * SECOND_MILLIS), SECOND, 0)
+            span <= 30 * MINUTE_MILLIS -> Plan(every(from, to, MINUTE_MILLIS), SECOND, 1)
+            span <= 2 * HOUR_MILLIS -> Plan(every(from, to, 15 * MINUTE_MILLIS), MINUTE, 1)
+            span <= 12 * HOUR_MILLIS -> Plan(hours(from, to, 1, zone), MINUTE, 1)
+            span <= 3 * DAY_MILLIS -> Plan(hours(from, to, 6, zone), MINUTE, 1)
+            span <= 21 * DAY_MILLIS -> Plan(days(from, to, 1, zone), DAY, 2)
+            span <= 120 * DAY_MILLIS -> Plan(days(from, to, 7, zone), DAY, 2)
+            span <= 400 * DAY_MILLIS -> Plan(months(from, to, 1, zone), MONTH, 3)
+            span <= 3 * 365 * DAY_MILLIS -> Plan(months(from, to, 3, zone), MONTH, 3)
+            else -> Plan(months(from, to, 12, zone), YEAR, 4)
+        }
+    }
+
+    /**
+     * Ticks every [step] milliseconds, aligned to the epoch. The steps are smaller than an hour, so
+     * the epoch alignment cannot be shifted by a daylight saving change.
+     */
+    private fun every(from: Long, to: Long, step: Long): List<Long> {
+        val times = ArrayList<Long>()
+        var time = from / step * step
+        if (time < from) {
+            time += step
+        }
+        while (time <= to && times.size < MAX_TICKS) {
+            times.add(time)
+            time += step
+        }
+        return times
+    }
+
+    /**
+     * The hour ticks are walked on the local calendar, a day of daylight saving is not 24 hours.
+     */
+    private fun hours(from: Long, to: Long, step: Long, zone: ZoneId): List<Long> {
+        val times = ArrayList<Long>()
+        var time = Instant.ofEpochMilli(from).atZone(zone).truncatedTo(ChronoUnit.HOURS)
+        if (time.toInstant().toEpochMilli() < from) {
+            time = time.plusHours(step)
+        }
+        while (time.toInstant().toEpochMilli() <= to && times.size < MAX_TICKS) {
+            times.add(time.toInstant().toEpochMilli())
+            time = time.plusHours(step)
+        }
+        return times
+    }
+
+    private fun days(from: Long, to: Long, step: Long, zone: ZoneId): List<Long> {
+        val times = ArrayList<Long>()
+        var date = Instant.ofEpochMilli(from).atZone(zone).toLocalDate()
+        var time = date.atStartOfDay(zone)
+        if (time.toInstant().toEpochMilli() < from) {
+            date = date.plusDays(step)
+            time = date.atStartOfDay(zone)
+        }
+        while (time.toInstant().toEpochMilli() <= to && times.size < MAX_TICKS) {
+            times.add(time.toInstant().toEpochMilli())
+            date = date.plusDays(step)
+            time = date.atStartOfDay(zone)
+        }
+        return times
+    }
+
+    private fun months(from: Long, to: Long, step: Long, zone: ZoneId): List<Long> {
+        val times = ArrayList<Long>()
+        var month = YearMonth.from(Instant.ofEpochMilli(from).atZone(zone))
+        var time = month.atDay(1).atStartOfDay(zone)
+        if (time.toInstant().toEpochMilli() < from) {
+            month = month.plusMonths(step)
+            time = month.atDay(1).atStartOfDay(zone)
+        }
+        while (time.toInstant().toEpochMilli() <= to && times.size < MAX_TICKS) {
+            times.add(time.toInstant().toEpochMilli())
+            month = month.plusMonths(step)
+            time = month.atDay(1).atStartOfDay(zone)
+        }
+        return times
     }
 
     /**
@@ -323,86 +422,16 @@ object TimeAxis {
         if (to <= from) {
             return DoubleArray(0) to emptyArray()
         }
-        val span = to - from
-        val step: Long
-        var formatter: DateTimeFormatter
-        var rank = 0
-        when {
-            span <= 2 * MINUTE_MILLIS -> {
-                step = SECOND_MILLIS * 10
-                formatter = SECOND
-            }
-            span <= 30 * MINUTE_MILLIS -> {
-                step = MINUTE_MILLIS
-                formatter = SECOND
-                rank = 1
-            }
-            span <= 2 * HOUR_MILLIS -> {
-                step = 15 * MINUTE_MILLIS
-                formatter = MINUTE
-                rank = 1
-            }
-            span <= 12 * HOUR_MILLIS -> {
-                step = HOUR_MILLIS
-                formatter = MINUTE
-                rank = 1
-            }
-            span <= 3 * DAY_MILLIS -> {
-                step = 6 * HOUR_MILLIS
-                formatter = MINUTE
-                rank = 1
-            }
-            span <= 21 * DAY_MILLIS -> {
-                step = DAY_MILLIS
-                formatter = DAY
-                rank = 2
-            }
-            span <= 120 * DAY_MILLIS -> {
-                step = 7 * DAY_MILLIS
-                formatter = DAY
-                rank = 2
-            }
-            span <= 3 * 365 * DAY_MILLIS -> {
-                step = 30 * DAY_MILLIS
-                formatter = MONTH
-                rank = 3
-            }
-            else -> {
-                step = 365 * DAY_MILLIS
-                formatter = MONTH
-                rank = 3
-            }
-        }
+        val plan = plan(from, to, zone)
+        var formatter = plan.formatter
         val (bucketRank, bucketFormatter) = format(granularity)
-        if (bucketRank > rank) {
+        if (bucketRank > plan.rank) {
             // the buckets are coarser than the window, a month bucket is not a time of day
             formatter = bucketFormatter
         }
-        val values = ArrayList<Long>()
-        val labels = ArrayList<String>()
-        val tickGranularity = when {
-            step < MINUTE_MILLIS -> Granularity.MINUTE
-            step < DAY_MILLIS -> Granularity.HOUR
-            else -> Granularity.DAY
-        }
-        var current = Buckets.start(from, tickGranularity, zone)
-        if (current < from) {
-            current += step
-        }
-        while (current <= to && values.size < 40) {
-            values.add(current)
-            labels.add(Instant.ofEpochMilli(current).atZone(zone).format(formatter))
-            current += step
-        }
-        if (values.size < 2) {
-            // a very short range has to be labelled as well
-            values.clear()
-            labels.clear()
-            values.add(from)
-            labels.add(Instant.ofEpochMilli(from).atZone(zone).format(formatter))
-            values.add(to)
-            labels.add(Instant.ofEpochMilli(to).atZone(zone).format(formatter))
-        }
+        // a very short range has to be labelled as well
+        val values = if (plan.times.size < 2) listOf(from, to) else plan.times
+        val labels = values.map { Instant.ofEpochMilli(it).atZone(zone).format(formatter) }
         return values.map { it.toDouble() }.toDoubleArray() to labels.toTypedArray()
     }
 }

@@ -53,6 +53,14 @@ class StatsImGuiScreen(private val parent: Screen?) : Screen(TranslatableText("a
         ClientEnvironment.openVanillaStatistics()
     }
 
+    /**
+     * Escape returns to the pause menu instead of leaving the world, the screen of this version has
+     * its own close hook.
+     */
+    override fun onClose() {
+        close()
+    }
+
     override fun close() {
         MinecraftClient.getInstance().setScreen(parent)
     }

@@ -14,13 +14,13 @@ afterEvaluate {
         type = STABLE
         displayName = "AllInStats ${project.version}"
         changelog = rootProject.file("changelog.md").readText(Charsets.UTF_8)
-        // modrinth rejects the fabric loader for the versions before the loader existed
-        modLoaders.add(if (modern) "fabric" else "legacy-fabric")
 
         curseforge {
             projectId = "1714594"
             accessToken = providers.gradleProperty("curseforge.token")
             minecraftVersions.add(minecraftVersion)
+            // curseforge names the loader of the legacy versions fabric as well
+            modLoaders.add("fabric")
             client = true
             requires(
                 "fabric-language-kotlin",
@@ -35,6 +35,8 @@ afterEvaluate {
             projectId = "xpGiIHCK"
             accessToken = providers.gradleProperty("modrinth.token")
             minecraftVersions.add(minecraftVersion)
+            // modrinth rejects the fabric loader for the versions before the loader existed
+            modLoaders.add(if (modern) "fabric" else "legacy-fabric")
             environment = CLIENT_ONLY
             requires(
                 "fabric-language-kotlin",

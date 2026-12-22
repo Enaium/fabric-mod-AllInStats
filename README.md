@@ -88,7 +88,7 @@ came from. Every granularity of the interface is aggregated from these minutes.
 * A candle chart is built from the minute counters of the range, so it reads at most the last 120 days
   of the selected range.
 * On 1.12.2 and older the fishing loot is taken from the loot roll of the bobber instead of a
-  criterion trigger, and the item is counted once more when it is picked up (as in every version).
+  criterion trigger.
 
 ## Supported versions
 

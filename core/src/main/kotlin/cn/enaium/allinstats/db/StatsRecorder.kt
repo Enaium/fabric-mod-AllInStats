@@ -48,15 +48,20 @@ class StatsRecorder(private val intervalMillis: Long = 2_000L) {
     }
 
     /**
-     * The counters that are waiting to be written, or an empty list while the flush interval did not
-     * elapse. The counters are only released by [written], so a failed write does not lose them.
+     * Whether the flush interval elapsed and counters are waiting to be written.
      */
-    fun flush(now: Long, force: Boolean = false): List<CounterRow> {
-        if (!force && now - lastFlush < intervalMillis) {
-            return emptyList()
-        }
+    fun due(now: Long): Boolean = synchronized(lock) {
+        current.isNotEmpty() && now - lastFlush >= intervalMillis
+    }
+
+    /**
+     * Takes the counters that are waiting to be written. The counters are only released by
+     * [written], so a failed write does not lose them. It is called by the one thread that writes
+     * the counters, so that the same counter can never be taken twice.
+     */
+    fun take(now: Long): List<CounterRow> = synchronized(lock) {
         lastFlush = now
-        return snapshot()
+        snapshot()
     }
 
     /**
@@ -85,21 +90,19 @@ class StatsRecorder(private val intervalMillis: Long = 2_000L) {
     fun pending(): Int = synchronized(lock) { current.size }
 
     private fun snapshot(): List<CounterRow> {
-        val rows = ArrayList<CounterRow>()
-        synchronized(lock) {
-            current.forEach { (key, amount) ->
-                rows.add(
-                    CounterRow(
-                        worldId = key.worldId,
-                        playerUuid = key.playerUuid,
-                        type = key.type,
-                        statKey = key.statKey,
-                        source = key.source,
-                        bucket = key.bucket,
-                        amount = amount,
-                    )
+        val rows = ArrayList<CounterRow>(current.size)
+        current.forEach { (key, amount) ->
+            rows.add(
+                CounterRow(
+                    worldId = key.worldId,
+                    playerUuid = key.playerUuid,
+                    type = key.type,
+                    statKey = key.statKey,
+                    source = key.source,
+                    bucket = key.bucket,
+                    amount = amount,
                 )
-            }
+            )
         }
         return rows
     }

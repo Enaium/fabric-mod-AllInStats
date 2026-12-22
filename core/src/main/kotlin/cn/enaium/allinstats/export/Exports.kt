@@ -348,19 +348,19 @@ object ChartImageExport {
         if (values.isEmpty() || to <= from) {
             return
         }
-        val step = (right - left).toDouble() / (data.times.count { it >= from && it <= to }).coerceAtLeast(1)
-        val width = (step / seriesCount).coerceAtLeast(1.0)
+        // the bars are placed at their time and are as wide as a bucket of the granularity
+        val bucket = data.granularity.millis.toDouble()
+        val width = (bucket / (to - from).toDouble() * (right - left) / seriesCount).coerceAtLeast(1.0)
+        val shift = (seriesIndex - (seriesCount - 1) / 2.0) * width
         graphics.color = color
-        var visibleIndex = 0
         values.indices.forEach { index ->
             val time = data.times[index]
             if (!visible(time, from, to)) {
                 return@forEach
             }
-            val x = left + visibleIndex * step + width * seriesIndex
-            visibleIndex++
+            val center = position(time, from, to, left, right) + shift
             val y = valueAt(values[index], max, top, bottom)
-            graphics.fillRect(x.toInt(), y, width.toInt().coerceAtLeast(1), bottom - y)
+            graphics.fillRect((center - width / 2).toInt(), y, width.toInt().coerceAtLeast(1), bottom - y)
         }
     }
 
@@ -404,10 +404,12 @@ object ChartImageExport {
         if (data.times.isEmpty() || to <= from) {
             return
         }
-        val step = (right - left).toDouble() / data.times.count { it >= from && it <= to }.coerceAtLeast(1)
-        var visibleIndex = 0
+        // a candle is placed at the start of its bucket and is as wide as a bucket
+        val bucket = data.granularity.millis.toDouble()
+        val width = (bucket / (to - from).toDouble() * (right - left) * 0.6).toInt().coerceAtLeast(2)
         data.times.indices.forEach { index ->
-            if (!visible(data.times[index], from, to)) {
+            val time = data.times[index]
+            if (!visible(time, from, to)) {
                 return@forEach
             }
             val open = series.open.getOrElse(index) { 0.0 }
@@ -417,15 +419,13 @@ object ChartImageExport {
             if (high == 0.0 && low == 0.0) {
                 return@forEach
             }
-            val x = left + step * visibleIndex + step / 2
-            visibleIndex++
+            val x = position(time, from, to, left, right)
             val color = if (close >= open) up else down
             graphics.color = color
             graphics.stroke = BasicStroke(1.2f)
-            graphics.drawLine(x.toInt(), valueAt(low, max, top, bottom), x.toInt(), valueAt(high, max, top, bottom))
+            graphics.drawLine(x, valueAt(low, max, top, bottom), x, valueAt(high, max, top, bottom))
             val topY = valueAt(maxOf(open, close), max, top, bottom)
             val bottomY = valueAt(minOf(open, close), max, top, bottom)
-            val width = (step * 0.6).toInt().coerceAtLeast(2)
             graphics.fillRect((x - width / 2).toInt(), topY, width, (bottomY - topY).coerceAtLeast(1))
         }
     }

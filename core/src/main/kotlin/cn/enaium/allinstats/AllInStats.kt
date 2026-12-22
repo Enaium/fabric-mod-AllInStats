@@ -47,6 +47,7 @@ object AllInStats {
 
     private val recorder = StatsRecorder()
     private val opened = AtomicBoolean(false)
+    private val flushScheduled = AtomicBoolean(false)
 
     /**
      * Players that are already stored in the database, they are registered once per world.
@@ -119,6 +120,7 @@ object AllInStats {
             openError = null
             true
         } catch (error: Throwable) {
+            database = null
             opened.set(false)
             openError = error.message ?: error.toString()
             System.err.println("[AllInStats] cannot open the statistics database: $error")
@@ -180,6 +182,20 @@ object AllInStats {
         if (database == null) {
             return
         }
+        var count = amount
+        val now = System.currentTimeMillis()
+        if (type == StatType.ITEM_ACQUIRED && count > 0L) {
+            if (source == StatSource.FISHING) {
+                creditFishing(world, playerUuid, key, count, now)
+            } else if (source == StatSource.PICKUP) {
+                // a fishing catch is spawned as an item entity and picked up a moment later, the
+                // pickup of the catch must not be counted a second time
+                count -= consumeFishing(world, playerUuid, key, count, now)
+                if (count <= 0L) {
+                    return
+                }
+            }
+        }
         recorder.record(
             BucketKey(
                 worldId = world,
@@ -189,10 +205,62 @@ object AllInStats {
                 source = source.id,
                 bucket = 0L,
             ),
-            amount,
-            System.currentTimeMillis(),
+            count,
+            now,
         )
     }
+
+    /**
+     * Counts the catches of a fishing rod that are still lying around to be picked up.
+     */
+    private class FishingLoot(var amount: Long, val expiresAt: Long)
+
+    private val fishingLoot = HashMap<String, FishingLoot>()
+    private val fishingLock = Any()
+
+    private fun creditFishing(worldId: String, playerUuid: String, key: String, amount: Long, now: Long) {
+        synchronized(fishingLock) {
+            val iterator = fishingLoot.entries.iterator()
+            while (iterator.hasNext()) {
+                if (iterator.next().value.expiresAt < now) {
+                    iterator.remove()
+                }
+            }
+            val id = "$worldId|$playerUuid|$key"
+            val credit = fishingLoot[id]
+            if (credit == null) {
+                fishingLoot[id] = FishingLoot(amount, now + FISHING_LOOT_MILLIS)
+            } else {
+                credit.amount += amount
+                fishingLoot[id] = FishingLoot(credit.amount, now + FISHING_LOOT_MILLIS)
+            }
+        }
+    }
+
+    /**
+     * @return the amount of the pickup that was already counted as a fishing catch.
+     */
+    private fun consumeFishing(worldId: String, playerUuid: String, key: String, amount: Long, now: Long): Long {
+        synchronized(fishingLock) {
+            val id = "$worldId|$playerUuid|$key"
+            val credit = fishingLoot[id] ?: return 0L
+            if (credit.expiresAt < now) {
+                fishingLoot.remove(id)
+                return 0L
+            }
+            val taken = minOf(amount, credit.amount)
+            credit.amount -= taken
+            if (credit.amount <= 0L) {
+                fishingLoot.remove(id)
+            }
+            return taken
+        }
+    }
+
+    /**
+     * How long a fishing catch is remembered for its pickup.
+     */
+    private const val FISHING_LOOT_MILLIS = 120_000L
 
     /**
      * Called on every server tick; the passed minutes are written in the background.
@@ -203,17 +271,38 @@ object AllInStats {
     }
 
     private fun flush(force: Boolean) {
-        val rows = recorder.flush(System.currentTimeMillis(), force)
+        if (database == null || !::io.isInitialized || io.isShutdown) {
+            return
+        }
+        if (!force && !recorder.due(System.currentTimeMillis())) {
+            return
+        }
+        // one pending write is enough, it takes every counter that is waiting when it runs
+        if (!flushScheduled.compareAndSet(false, true)) {
+            return
+        }
+        runCatching {
+            io.execute {
+                flushScheduled.set(false)
+                writePending()
+            }
+        }.onFailure { flushScheduled.set(false) }
+    }
+
+    /**
+     * Writes the waiting counters. It only runs on the io thread, so two writes can never take the
+     * same counter and the database is never written from two threads at once.
+     */
+    private fun writePending() {
+        val db = database ?: return
+        val rows = recorder.take(System.currentTimeMillis())
         if (rows.isEmpty()) {
             return
         }
-        val db = database ?: return
-        io.execute {
-            // a failed write keeps the counters, they are written again with the next flush
-            runCatching { db.addCounters(rows) }
-                .onSuccess { recorder.written(rows) }
-                .onFailure { System.err.println("[AllInStats] cannot write the counters: $it") }
-        }
+        // a failed write keeps the counters, they are written again with the next flush
+        runCatching { db.addCounters(rows) }
+            .onSuccess { recorder.written(rows) }
+            .onFailure { System.err.println("[AllInStats] cannot write the counters: $it") }
     }
 
     /**
@@ -236,13 +325,12 @@ object AllInStats {
      */
     @JvmStatic
     fun flushBlocking() {
-        val database = database ?: return
-        val rows = recorder.flush(System.currentTimeMillis(), true)
-        if (rows.isEmpty()) {
+        if (database == null || !::io.isInitialized || io.isShutdown) {
             return
         }
-        runCatching { database.addCounters(rows) }
-            .onSuccess { recorder.written(rows) }
+        // the write is queued on the io thread as well, waiting for it also waits for the writes
+        // that were queued before it
+        runCatching { io.submit { writePending() }.get() }
             .onFailure { System.err.println("[AllInStats] cannot write the counters: $it") }
     }
 
@@ -251,24 +339,31 @@ object AllInStats {
      * the background thread.
      */
     private fun shutdown() {
-        val rows = recorder.flush(System.currentTimeMillis(), true)
-        val database = database ?: return
-        if (rows.isNotEmpty()) {
-            runCatching { database.addCounters(rows) }
+        if (database != null && ::io.isInitialized && !io.isShutdown) {
+            runCatching { io.submit { writePending() }.get(10, TimeUnit.SECONDS) }
                 .onFailure { System.err.println("[AllInStats] cannot write the counters: $it") }
+            io.shutdown()
+            io.awaitTermination(10, TimeUnit.SECONDS)
         }
-        recorder.written(rows)
-        io.shutdown()
-        io.awaitTermination(10, TimeUnit.SECONDS)
-        exporter.shutdown()
-        exporter.awaitTermination(10, TimeUnit.SECONDS)
+        if (::exporter.isInitialized && !exporter.isShutdown) {
+            exporter.shutdown()
+            exporter.awaitTermination(10, TimeUnit.SECONDS)
+        }
     }
+
+    /**
+     * The selected language of the game, it names the objects with the translations of the game.
+     */
+    @Volatile
+    var gameLanguage: String = ""
+        private set
 
     /**
      * The language of the interface, set by the game side from the selected Minecraft language.
      */
     @JvmStatic
     fun language(code: String) {
+        gameLanguage = code
         if (I18n.languages.contains(code)) {
             I18n.setLanguage(code)
         } else {

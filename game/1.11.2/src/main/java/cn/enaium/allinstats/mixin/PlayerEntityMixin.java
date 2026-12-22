@@ -42,8 +42,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(PlayerEntity.class)
 public class PlayerEntityMixin {
-    @Inject(method = "dropItem(Lnet/minecraft/item/ItemStack;Z)Lnet/minecraft/entity/ItemEntity;", at = @At("HEAD"))
-    private void allinstats$dropItem(ItemStack stack, boolean throwRandomly, CallbackInfoReturnable<ItemEntity> cir) {
+    @Inject(method = "dropStack(Lnet/minecraft/item/ItemStack;ZZ)Lnet/minecraft/entity/ItemEntity;", at = @At("HEAD"))
+    private void allinstats$dropItem(ItemStack stack, boolean throwRandomly, boolean includeThrowerName, CallbackInfoReturnable<ItemEntity> cir) {
         final PlayerEntity player = (PlayerEntity) (Object) this;
         if (!(player instanceof ServerPlayerEntity) || stack.isEmpty()) {
             return;

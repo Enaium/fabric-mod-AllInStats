@@ -310,7 +310,8 @@ object ImPlotChart {
         if (times.isEmpty()) {
             return
         }
-        val width = if (data.times.size > 1) (data.times[1] - data.times[0]) else 60_000.0
+        // the buckets of the chart can be sparse, the width of a bar is the width of a bucket
+        val width = data.granularity.millis.toDouble()
         val slot = width / data.series.size.coerceAtLeast(1)
         val shift = (index - (data.series.size - 1) / 2.0) * slot
         val shifted = DoubleArray(times.size) { times[it] + shift }

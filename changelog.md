@@ -1,25 +1,36 @@
-# 1.0.0
+## 🔧 Changes
 
-* Records items (acquired with the source: pickup, craft, container, fishing, and dropped), blocks
-  (broken, placed), entities (killed by a player, player killed by an entity) and tools (durability
-  used, broken), per world and per player.
-* Several counters can be selected at once and are drawn as their own series in the same chart (a
-  candle chart needs a single counter). The counters are read again every 5 seconds while the
-  interface is open, and the time axis is labelled with dates at every zoom level.
-* ImGui interface with categories, searchable object lists, line/area/bar/scatter/candlestick charts,
-  minute to year granularity, a free time range with presets, panning/zooming and export to CSV and
-  PNG. The object names are shown in the language of the game, the interface itself is available in
-  Chinese and English.
-* The statistics button of the pause menu opens the interface of this mod instead of the statistics
-  screen of the game; the game screen is still reachable from the interface.
-* Counters are aggregated into minutes and stored in H2 through Jimmer; the database is opened per
-  game directory and separates every world and every player.
-* Supported versions: 26.3, 26.2, 26.1, 1.21.11, 1.20.6, 1.19.4, 1.18.2, 1.17.1, 1.16.5, 1.15.2,
-  1.14.4, 1.12.2, 1.11.2, 1.10.2, 1.9.4, 1.8.9
-* The font of the interface is pushed around the windows of the mod (pushFont/popFont) instead of
-  replacing the default font of the ImGui context, so the windows of other mods are not affected.
-* Text fields work on every version: on the versions that use SDL for their window (26.x) the
-  interface module (fabric-gui-imgui 1.2.1) starts and stops the SDL text input with the focus of a
-  text field, before that only keys (deleting for example) arrived there.
-* The statistics need Java 11 or newer (the H2 that fabric-database-h2 ships), so the game versions
-  that default to Java 8 have to be launched with Java 11 or newer.
+- The interface picks its font by the language of the game
+- Opening the interface or closing the game no longer counts pending counters twice
+- Keep the selected time range, chart type and selection when reopening the interface, and reset
+  the world-scoped state when another world is joined
+- Queries of a previous world, player, category, range or source are dropped when the selection
+  changes
+- Draw and export only when the chart matches the current selection, range, granularity and chart
+  type
+- The range controls stay visible when the range has no data, with a hint of where the newest data
+  is
+- Sparse series are drawn with point markers, so a single bucket is visible in line and area charts
+- Time axis ticks stay inside the range and are labelled by the bucket granularity (no more
+  `00:00:00` for a month bucket)
+- Hour buckets are aligned to the local time zone, including the offsets that are not a whole hour
+- Multi-object charts show the source in their legend and summary, and the summary no longer lists
+  an empty source for the counters without one
+- Export files get a unique name instead of overwriting an earlier export of the same name
+- The image export positions bars and candles by time instead of by data index
+- Escape returns to the pause menu in the versions where the interface was closed straight to the
+  game (1.8.9–1.12.2, 1.14.4–1.17.1, 26.1 and 26.2)
+
+## 🐛 Fixes
+
+- Player deaths are recorded on every version
+- Item pickups count only what is actually picked up (pickup delay, owner and full inventory are
+  respected, partial pickups count the moved amount)
+- Crafting result takes are recorded as crafted, and items dropped with the drop key are recorded on
+  every version
+- Tools are recorded by their actual durability change instead of the requested amount
+- Taking an item out of a crafting grid is no longer counted as a container acquisition
+- Item drops (and every counter without a source) are found again by the source filter and the
+  summary
+- Fishing is counted once, not once more when the caught item is picked up
+- Entity names of the legacy versions fall back safely instead of failing or showing `null`

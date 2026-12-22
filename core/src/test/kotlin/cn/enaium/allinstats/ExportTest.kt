@@ -147,6 +147,32 @@ class ExportTest {
     }
 
     @Test
+    fun `the time axis stays inside the range and walks the calendar`() {
+        val utc = java.time.ZoneId.of("UTC")
+        val from = 1_700_000_000_000L
+        // ticks never fall before the range
+        val hour = cn.enaium.allinstats.query.TimeAxis.ticks(from, from + 60 * 60 * 1000, zone = utc)
+        assertTrue(hour.first.isNotEmpty())
+        assertTrue(hour.first.all { it >= from && it <= from + 60 * 60 * 1000 }, hour.first.joinToString())
+        // a year of month ticks has one distinct label per month
+        val start = java.time.LocalDate.of(2025, 1, 1).atStartOfDay(utc).toInstant().toEpochMilli()
+        val end = java.time.LocalDate.of(2026, 1, 1).atStartOfDay(utc).toInstant().toEpochMilli()
+        val year = cn.enaium.allinstats.query.TimeAxis.ticks(start, end, zone = utc)
+        assertTrue(year.first.size >= 12, "a one year range has " + year.first.size + " ticks")
+        assertEquals(year.second.size, year.second.toSet().size, year.second.joinToString())
+    }
+
+    @Test
+    fun `the hour bucket is the hour of the local calendar`() {
+        val kolkata = java.time.ZoneId.of("Asia/Kolkata")
+        // 05:30 UTC is 11:00 in Kolkata, a zone whose offset is not a whole hour
+        val time = java.time.Instant.parse("2025-01-01T05:30:00Z").toEpochMilli()
+        val start = cn.enaium.allinstats.query.Buckets.start(time, Granularity.HOUR, kolkata)
+        assertEquals(time, start)
+        assertEquals(start, cn.enaium.allinstats.query.Buckets.start(time + 10 * 60_000, Granularity.HOUR, kolkata))
+    }
+
+    @Test
     fun `the time axis is labelled for any range`() {
         val zone = java.time.ZoneId.systemDefault()
         val base = 1_700_000_000_000L

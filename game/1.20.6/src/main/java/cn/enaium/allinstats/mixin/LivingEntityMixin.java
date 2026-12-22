@@ -45,30 +45,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class LivingEntityMixin {
     @Inject(method = "onDeath", at = @At("HEAD"))
     private void allinstats$onDeath(DamageSource source, CallbackInfo ci) {
-        final LivingEntity victim = (LivingEntity) (Object) this;
-        if (victim.getWorld().isClient()) {
-            return;
-        }
-        final Entity attacker = source.getAttacker();
-        if (attacker instanceof ServerPlayerEntity) {
-            final ServerPlayerEntity player = (ServerPlayerEntity) attacker;
-            AllInStats.record(
-                    StatType.ENTITY_KILLED,
-                    Environment.INSTANCE.entityId(victim),
-                    StatSource.NONE,
-                    1L,
-                    Environment.INSTANCE.playerUuid(player)
-            );
-        }
-        if (victim instanceof ServerPlayerEntity && attacker != null && !(attacker instanceof PlayerEntity)) {
-            final ServerPlayerEntity player = (ServerPlayerEntity) victim;
-            AllInStats.record(
-                    StatType.ENTITY_KILLED_BY,
-                    Environment.INSTANCE.entityId(attacker),
-                    StatSource.NONE,
-                    1L,
-                    Environment.INSTANCE.playerUuid(player)
-            );
-        }
+        Environment.INSTANCE.killed((LivingEntity) (Object) this, source);
     }
 }

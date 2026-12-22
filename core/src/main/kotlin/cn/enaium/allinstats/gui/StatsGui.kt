@@ -65,6 +65,10 @@ object StatsGui {
     fun open(host: StatsHost) {
         view.initialize(host)
         searchText.set(view.search)
+        // a text that was being edited when the screen was closed has to be replaced, the view
+        // range did not change while the screen was closed
+        syncedFrom = Long.MIN_VALUE
+        syncedTo = Long.MIN_VALUE
         syncRangeText()
         syncBoxes()
     }
@@ -409,12 +413,14 @@ object StatsGui {
 
     private fun chart() {
         val data = view.chart
-        if (view.selectedKeys.isEmpty() || data == null || data.times.isEmpty() || data.series.isEmpty()) {
+        val id = view.viewIdentity()
+        if (view.selectedKeys.isEmpty() || data == null || view.chartIdentity != id ||
+            data.times.isEmpty() || data.series.isEmpty()
+        ) {
             ImGui.textColored(0.7f, 0.7f, 0.7f, 1f, I18n.translated("ui.no_data"))
             noDataHint()
             return
         }
-        val id = viewId()
         if (id != plotId) {
             plotId = id
             window.reset()
@@ -424,7 +430,7 @@ object StatsGui {
             data = data,
             group = view.group,
             type = view.chartType,
-            showSource = view.group.sourceSelectable && view.selectedKeys.size == 1,
+            showSource = view.group.sourceSelectable,
             showKey = view.selectedKeys.size > 1,
             window = window,
             resetZoom = resetZoom,
@@ -432,23 +438,6 @@ object StatsGui {
         resetZoom = false
         ImGui.textColored(0.5f, 0.55f, 0.6f, 1f, I18n.translated("ui.zoom_hint"))
     }
-
-    /**
-     * The identity of the current view, it changes whenever the shown counters or the resolution
-     * change, so that the plot is fitted again.
-     */
-    private fun viewId(): String = listOf(
-        view.worldId,
-        view.playerUuid,
-        view.group.id,
-        view.selectedKeys.joinToString(","),
-        view.chartType.id,
-        view.granularity.id,
-        view.from,
-        view.to,
-        view.metrics.joinToString(",") { it.id },
-        view.sources.joinToString(",") { it.id },
-    ).joinToString("-").replace(' ', '_')
 
     /**
      * Says where the newest counter of the shown world is, a range that ends before it is empty.
@@ -467,6 +456,9 @@ object StatsGui {
     }
 
     private fun summary() {
+        if (view.selectedKeys.isEmpty() || view.chartIdentity != view.viewIdentity()) {
+            return
+        }
         val data = view.chart ?: return
         if (data.series.isEmpty()) {
             return
@@ -479,7 +471,7 @@ object StatsGui {
             ImGui.tableSetupColumn(I18n.translated("ui.peak"), ImGuiTableColumnFlags.WidthFixed, 140f)
             ImGui.tableHeadersRow()
             val showKey = view.selectedKeys.size > 1
-            val showSource = view.group.sourceSelectable && view.selectedKeys.size == 1
+            val showSource = view.group.sourceSelectable
             data.series.forEach { series ->
                 ImGui.tableNextRow()
                 ImGui.tableNextColumn()
@@ -497,10 +489,13 @@ object StatsGui {
                 ImGui.spacing()
                 ImGui.textColored(0.6f, 0.65f, 0.7f, 1f, I18n.translated("ui.source"))
                 totals.entries.sortedByDescending { it.value }.forEach { (identity, total) ->
-                    ImGui.textUnformatted(
-                        "${I18n.translated("type.${identity.first.id}")} / " +
-                            "${I18n.translated("source.${identity.second.id}")}: ${formatNumber(total.toDouble())}"
-                    )
+                    val name = if (identity.second == StatSource.NONE) {
+                        I18n.translated("type.${identity.first.id}")
+                    } else {
+                        I18n.translated("type.${identity.first.id}") + " / " +
+                            I18n.translated("source.${identity.second.id}")
+                    }
+                    ImGui.textUnformatted("$name: ${formatNumber(total.toDouble())}")
                 }
             }
         }

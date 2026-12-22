@@ -33,6 +33,7 @@ import net.minecraft.world.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
@@ -42,21 +43,53 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(ItemEntity.class)
 public class ItemEntityMixin {
+    @Unique
+    private int allinstats$beforePickup = -1;
+    @Unique
+    private String allinstats$pickupItem;
+    @Unique
+    private boolean allinstats$removedBefore;
+
     @Inject(method = "playerTouch(Lnet/minecraft/world/entity/player/Player;)V", at = @At("HEAD"))
-    private void allinstats$playerTouch(Player player, CallbackInfo ci) {
+    private void allinstats$beforePickup(Player player, CallbackInfo ci) {
+        allinstats$beforePickup = -1;
+        allinstats$pickupItem = null;
+        allinstats$removedBefore = false;
         if (!(player instanceof ServerPlayer)) {
             return;
         }
-        final ItemStack stack = ((ItemEntity) (Object) this).getItem();
+        final ItemEntity self = (ItemEntity) (Object) this;
+        final ItemStack stack = self.getItem();
         if (stack.isEmpty()) {
             return;
         }
-        AllInStats.record(
-                StatType.ITEM_ACQUIRED,
-                Environment.INSTANCE.itemId(stack),
-                StatSource.PICKUP,
-                stack.getCount(),
-                Environment.INSTANCE.playerUuid(player)
-        );
+        allinstats$beforePickup = stack.getCount();
+        allinstats$pickupItem = Environment.INSTANCE.itemId(stack);
+        allinstats$removedBefore = self.isRemoved();
+    }
+
+    @Inject(method = "playerTouch(Lnet/minecraft/world/entity/player/Player;)V", at = @At("RETURN"))
+    private void allinstats$afterPickup(Player player, CallbackInfo ci) {
+        final int before = allinstats$beforePickup;
+        final String item = allinstats$pickupItem;
+        final boolean removedBefore = allinstats$removedBefore;
+        allinstats$beforePickup = -1;
+        allinstats$pickupItem = null;
+        if (before < 0 || item == null) {
+            return;
+        }
+        final ItemEntity self = (ItemEntity) (Object) this;
+        final ItemStack stack = self.getItem();
+        final int remaining = !removedBefore && self.isRemoved() ? 0 : (stack.isEmpty() ? 0 : stack.getCount());
+        final int taken = before - remaining;
+        if (taken > 0) {
+            AllInStats.record(
+                    StatType.ITEM_ACQUIRED,
+                    item,
+                    StatSource.PICKUP,
+                    (long) taken,
+                    Environment.INSTANCE.playerUuid(player)
+            );
+        }
     }
 }

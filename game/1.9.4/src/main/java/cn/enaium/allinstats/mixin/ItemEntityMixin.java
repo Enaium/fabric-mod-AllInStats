@@ -33,6 +33,7 @@ import net.minecraft.entity.player.ServerPlayerEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
@@ -43,21 +44,60 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(ItemEntity.class)
 public class ItemEntityMixin {
+    @Unique
+    private int allinstats$beforePickup = -1;
+    @Unique
+    private String allinstats$pickupItem;
+    @Unique
+    private boolean allinstats$removedBefore;
+
     @Inject(method = "onPlayerCollision(Lnet/minecraft/entity/player/PlayerEntity;)V", at = @At("HEAD"))
-    private void allinstats$onPlayerCollision(PlayerEntity player, CallbackInfo ci) {
+    private void allinstats$beforePickup(PlayerEntity player, CallbackInfo ci) {
+        allinstats$beforePickup = -1;
+        allinstats$pickupItem = null;
+        allinstats$removedBefore = false;
         if (!(player instanceof ServerPlayerEntity)) {
             return;
         }
-        final ItemStack stack = ((ItemEntity) (Object) this).getItemStack();
+        final ItemEntity self = (ItemEntity) (Object) this;
+        final ItemStack stack = self.getItemStack();
         if (stack == null || stack.getItem() == null || stack.count <= 0) {
             return;
         }
-        AllInStats.record(
-                StatType.ITEM_ACQUIRED,
-                Environment.INSTANCE.itemId(stack),
-                StatSource.PICKUP,
-                (long) stack.count,
-                Environment.INSTANCE.playerUuid(player)
-        );
+        allinstats$beforePickup = stack.count;
+        allinstats$pickupItem = Environment.INSTANCE.itemId(stack);
+        allinstats$removedBefore = self.removed;
+    }
+
+    @Inject(method = "onPlayerCollision(Lnet/minecraft/entity/player/PlayerEntity;)V", at = @At("RETURN"))
+    private void allinstats$afterPickup(PlayerEntity player, CallbackInfo ci) {
+        final int before = allinstats$beforePickup;
+        final String item = allinstats$pickupItem;
+        final boolean removedBefore = allinstats$removedBefore;
+        allinstats$beforePickup = -1;
+        allinstats$pickupItem = null;
+        if (before < 0 || item == null) {
+            return;
+        }
+        final ItemEntity self = (ItemEntity) (Object) this;
+        final ItemStack stack = self.getItemStack();
+        final int remaining;
+        if (!removedBefore && self.removed) {
+            remaining = 0;
+        } else if (stack == null || stack.count <= 0) {
+            remaining = 0;
+        } else {
+            remaining = stack.count;
+        }
+        final int taken = before - remaining;
+        if (taken > 0) {
+            AllInStats.record(
+                    StatType.ITEM_ACQUIRED,
+                    item,
+                    StatSource.PICKUP,
+                    (long) taken,
+                    Environment.INSTANCE.playerUuid(player)
+            );
+        }
     }
 }

@@ -25,10 +25,13 @@ package cn.enaium.allinstats.model
 /**
  * The kind of action that is counted. Every type has its own counter series.
  *
+ * @param hasSource whether the counters of the type are recorded with a source, the other types
+ * are recorded with [StatSource.NONE].
+ *
  * @author Enaium
  */
-enum class StatType(val id: String) {
-    ITEM_ACQUIRED("item_acquired"),
+enum class StatType(val id: String, val hasSource: Boolean = false) {
+    ITEM_ACQUIRED("item_acquired", true),
     ITEM_DROPPED("item_dropped"),
     BLOCK_BROKEN("block_broken"),
     BLOCK_PLACED("block_placed"),

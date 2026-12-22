@@ -37,6 +37,7 @@ import cn.enaium.allinstats.model.StatType
 import cn.enaium.allinstats.query.ChartData
 import cn.enaium.allinstats.query.KeyEntry
 import cn.enaium.allinstats.query.StatsRepository
+import java.nio.file.Path
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -76,6 +77,11 @@ class StatsViewModel {
     var to: Long = 0L
 
     /**
+     * Whether a time range was ever selected, the first open starts with a range of the last day.
+     */
+    private var rangeInitialized = false
+
+    /**
      * The counters are read again every [REFRESH_MILLIS] while the interface is open, so what was
      * just recorded shows up without reopening the screen.
      */
@@ -99,6 +105,19 @@ class StatsViewModel {
     private var totalsDirty = true
     private var searchDirtyAt = 0L
 
+    /**
+     * Whether the first entry of a loaded key list is selected, only true while the user did not
+     * choose (or clear) the selection of the current world, player and category.
+     */
+    private var selectOnLoad = true
+
+    /**
+     * The identity of the view the loaded [chart] belongs to, the chart of a previous selection must
+     * not be drawn or exported as if it belonged to the current one.
+     */
+    var chartIdentity: String? = null
+        private set
+
     private val database: StatsDatabase? get() = AllInStats.db
 
     /**
@@ -107,8 +126,11 @@ class StatsViewModel {
     fun initialize(host: StatsHost) {
         this.host = host
         val live = AllInStats.worldId
-        if (live != null) {
+        if (live != null && live != worldId) {
             worldId = live
+            worldName = AllInStats.worldName.ifEmpty { live }
+            resetWorld()
+        } else if (live != null) {
             worldName = AllInStats.worldName.ifEmpty { live }
         }
         if (metrics.isEmpty()) {
@@ -117,7 +139,7 @@ class StatsViewModel {
         if (sources.isEmpty()) {
             sources.addAll(availableSources())
         }
-        if (from == 0L || to == 0L) {
+        if (!rangeInitialized) {
             preset(24L * 60 * 60 * 1000)
         }
         // what was just recorded is written before the interface reads it, otherwise the first view
@@ -146,7 +168,7 @@ class StatsViewModel {
         }
         if (searchDirtyAt != 0L && now - searchDirtyAt > 400L) {
             searchDirtyAt = 0L
-            keysDirty.incrementAndGet()
+            invalidateKeys()
         }
         if (keysDirty.get() > 0) {
             keysDirty.set(0)
@@ -158,9 +180,7 @@ class StatsViewModel {
     }
 
     fun reload() {
-        keysDirty.incrementAndGet()
-        chartDirty.incrementAndGet()
-        totalsDirty = true
+        invalidate()
     }
 
     fun world(worldId: String) {
@@ -169,10 +189,8 @@ class StatsViewModel {
         }
         this.worldId = worldId
         worldName = worlds.firstOrNull { it.worldId == worldId }?.name ?: worldId
-        playerUuid = null
-        selectedKeys.clear()
+        resetWorld()
         loadPlayers()
-        reload()
     }
 
     fun player(uuid: String?) {
@@ -181,7 +199,8 @@ class StatsViewModel {
         }
         playerUuid = uuid
         selectedKeys.clear()
-        reload()
+        selectOnLoad = true
+        invalidate()
     }
 
     fun group(group: StatGroup) {
@@ -190,14 +209,19 @@ class StatsViewModel {
         }
         this.group = group
         selectedKeys.clear()
+        keys = emptyList()
+        chart = null
+        chartIdentity = null
+        totals = emptyMap()
+        selectOnLoad = true
         metrics.clear()
         metrics.addAll(group.types)
         sources.clear()
         sources.addAll(availableSources())
-        if (chartType == ChartType.CANDLE && selectedKeys.size != 1) {
+        if (chartType == ChartType.CANDLE) {
             chartType = ChartType.LINE
         }
-        reload()
+        invalidate()
     }
 
     /**
@@ -205,6 +229,7 @@ class StatsViewModel {
      * series in the same chart.
      */
     fun toggleKey(key: String) {
+        selectOnLoad = false
         if (!selectedKeys.remove(key)) {
             if (selectedKeys.size >= MAX_KEYS) {
                 message = I18n.translated("ui.max_keys", MAX_KEYS)
@@ -216,25 +241,43 @@ class StatsViewModel {
             chartType = ChartType.LINE
         }
         totalsDirty = true
-        chartDirty.incrementAndGet()
+        invalidateChart()
     }
 
     fun clearKeys() {
+        selectOnLoad = false
         selectedKeys.clear()
+        chart = null
+        chartIdentity = null
+        totals = emptyMap()
         totalsDirty = true
-        chartDirty.incrementAndGet()
+        invalidateChart()
     }
 
     /**
      * Selects the counters of the current list, up to [MAX_KEYS].
      */
     fun selectAll() {
-        keys.take(MAX_KEYS).forEach { selectedKeys.add(it.key) }
-        if (keys.size > MAX_KEYS) {
+        selectOnLoad = false
+        var truncated = false
+        for (entry in keys) {
+            if (selectedKeys.contains(entry.key)) {
+                continue
+            }
+            if (selectedKeys.size >= MAX_KEYS) {
+                truncated = true
+                break
+            }
+            selectedKeys.add(entry.key)
+        }
+        if (truncated) {
             message = I18n.translated("ui.max_keys", MAX_KEYS)
         }
+        if (chartType == ChartType.CANDLE && selectedKeys.size != 1) {
+            chartType = ChartType.LINE
+        }
         totalsDirty = true
-        chartDirty.incrementAndGet()
+        invalidateChart()
     }
 
     fun search(value: String) {
@@ -254,7 +297,7 @@ class StatsViewModel {
             return
         }
         chartType = type
-        chartDirty.incrementAndGet()
+        invalidateChart()
     }
 
     fun granularity(granularity: Granularity) {
@@ -262,7 +305,7 @@ class StatsViewModel {
             return
         }
         this.granularity = granularity
-        chartDirty.incrementAndGet()
+        invalidateChart()
     }
 
     fun metric(type: StatType, enabled: Boolean) {
@@ -273,8 +316,8 @@ class StatsViewModel {
         if (metrics.isEmpty()) {
             metrics.add(group.type)
         }
-        chartDirty.incrementAndGet()
         totalsDirty = true
+        invalidateChart()
     }
 
     fun source(source: StatSource, enabled: Boolean) {
@@ -285,8 +328,8 @@ class StatsViewModel {
         if (sources.isEmpty()) {
             sources.add(availableSources().first())
         }
-        chartDirty.incrementAndGet()
-        totalsDirty = true
+        // the key list is read with the sources as well
+        invalidate()
     }
 
     /**
@@ -302,8 +345,9 @@ class StatsViewModel {
         }
         this.from = from
         this.to = to
-        chartDirty.incrementAndGet()
-        totalsDirty = true
+        rangeInitialized = true
+        // the key list is the counters of the range as well
+        invalidate()
     }
 
     /**
@@ -311,13 +355,17 @@ class StatsViewModel {
      */
     fun preset(millis: Long) {
         val now = System.currentTimeMillis()
-        setRange(if (millis <= 0L) 0L else now - millis, now)
-        granularity = when {
+        val presetGranularity = when {
             millis <= 0L -> Granularity.MONTH
             millis <= 2L * 60 * 60 * 1000 -> Granularity.MINUTE
             millis <= 48L * 60 * 60 * 1000 -> Granularity.HOUR
             millis <= 60L * 24 * 60 * 60 * 1000 -> Granularity.DAY
             else -> Granularity.MONTH
+        }
+        setRange(if (millis <= 0L) 0L else now - millis, now)
+        if (granularity != presetGranularity) {
+            granularity = presetGranularity
+            invalidateChart()
         }
     }
 
@@ -337,6 +385,77 @@ class StatsViewModel {
      */
     val candleAllowed: Boolean get() = selectedKeys.size == 1
 
+    /**
+     * The identity of the current view: the chart of another world, player, category, selection,
+     * range or resolution is not the chart of this one.
+     */
+    fun viewIdentity(): String = identity(
+        worldId,
+        playerUuid,
+        group,
+        selectedKeys.toList(),
+        chartType,
+        granularity,
+        from,
+        to,
+        metrics.toList().ifEmpty { listOf(group.type) },
+        sources.toList(),
+    )
+
+    private fun identity(
+        worldId: String?,
+        playerUuid: String?,
+        group: StatGroup,
+        keys: List<String>,
+        chartType: ChartType,
+        granularity: Granularity,
+        from: Long,
+        to: Long,
+        metrics: List<StatType>,
+        sources: List<StatSource>,
+    ): String = listOf(
+        worldId,
+        playerUuid,
+        group.id,
+        keys.joinToString(","),
+        chartType.id,
+        granularity.id,
+        from,
+        to,
+        metrics.joinToString(",") { it.id },
+        sources.joinToString(",") { it.id },
+    ).joinToString("-").replace(' ', '_')
+
+    private fun invalidateKeys() {
+        keysToken.incrementAndGet()
+        keysDirty.incrementAndGet()
+    }
+
+    private fun invalidateChart() {
+        chartToken.incrementAndGet()
+        chartDirty.incrementAndGet()
+    }
+
+    private fun invalidate() {
+        invalidateKeys()
+        invalidateChart()
+        totalsDirty = true
+    }
+
+    /**
+     * Drops everything that belongs to the previous world.
+     */
+    private fun resetWorld() {
+        playerUuid = null
+        selectedKeys.clear()
+        keys = emptyList()
+        chart = null
+        chartIdentity = null
+        totals = emptyMap()
+        selectOnLoad = true
+        invalidate()
+    }
+
     private fun loadWorlds() {
         val database = database
         if (database == null) {
@@ -355,14 +474,24 @@ class StatsViewModel {
                     worlds = rows
                     if (rows.isEmpty()) {
                         worldId = null
+                        keys = emptyList()
+                        chart = null
+                        chartIdentity = null
+                        totals = emptyMap()
+                        invalidate()
                         return@onSuccess
                     }
                     // the world of the running server, otherwise the one that was played last
                     val current = rows.firstOrNull { it.worldId == worldId }
                         ?: rows.firstOrNull { it.lastBucket > 0L }
                         ?: rows.first()
-                    worldId = current.worldId
-                    worldName = current.name
+                    if (current.worldId != worldId) {
+                        worldId = current.worldId
+                        worldName = current.name
+                        resetWorld()
+                    } else {
+                        worldName = current.name
+                    }
                     loadPlayers()
                     reload()
                 }.onFailure { message = it.toString() }
@@ -376,6 +505,9 @@ class StatsViewModel {
         AllInStats.io.execute {
             val result = runCatching { database.players(world) }
             queue.add {
+                if (world != worldId) {
+                    return@add
+                }
                 result.onSuccess { players = it }.onFailure { message = it.toString() }
             }
         }
@@ -406,11 +538,14 @@ class StatsViewModel {
                 result.onSuccess { entries ->
                     keys = entries
                     // the selection is not narrowed by a search, only a new world, player or group
-                    // starts a new one
-                    if (selectedKeys.isEmpty()) {
-                        entries.firstOrNull()?.also { selectedKeys.add(it.key) }
-                        totalsDirty = true
-                        chartDirty.incrementAndGet()
+                    // starts a new one, a selection the user cleared is left cleared
+                    if (selectOnLoad && selectedKeys.isEmpty()) {
+                        entries.firstOrNull()?.also {
+                            selectOnLoad = false
+                            selectedKeys.add(it.key)
+                            totalsDirty = true
+                            invalidateChart()
+                        }
                     }
                 }.onFailure { message = it.toString() }
             }
@@ -422,21 +557,27 @@ class StatsViewModel {
         val world = worldId ?: return
         if (selectedKeys.isEmpty()) {
             chart = null
+            chartIdentity = null
+            totals = emptyMap()
             return
         }
         val token = chartToken.incrementAndGet()
         val keys = selectedKeys.toList()
         val metrics = metrics.toList().ifEmpty { listOf(group.type) }
-        val withTotals = totalsDirty
-        totalsDirty = false
         val group = group
         val player = playerUuid
         val sources = sources.toList()
         val granularity = granularity
+        val chartType = chartType
+        val to = this.to
+        val from = this.from
+        val withTotals = totalsDirty
+        val identity = identity(
+            world, player, group, keys, chartType, granularity, from, to, metrics, sources,
+        )
         val candle = chartType == ChartType.CANDLE && keys.size == 1
         // a candle is built from the minutes of the range, a longer range would read too many rows
-        val to = this.to
-        val from = if (candle) maxOf(this.from, to - CANDLE_RANGE) else this.from
+        val queryFrom = if (candle) maxOf(from, to - CANDLE_RANGE) else from
         AllInStats.io.execute {
             val repository = StatsRepository(database)
             val result = runCatching {
@@ -445,7 +586,7 @@ class StatsViewModel {
                     playerUuid = player,
                     group = group,
                     keys = keys,
-                    from = from,
+                    from = queryFrom,
                     to = to,
                     granularity = granularity,
                     metrics = metrics,
@@ -453,20 +594,25 @@ class StatsViewModel {
                     candle = candle,
                 )
                 val totals = if (keys.size == 1 && withTotals) {
-                    repository.totals(world, player, group, sources, keys.first(), from, to)
+                    repository.totals(world, player, group, sources, keys.first(), queryFrom, to)
                 } else {
-                    emptyMap()
+                    null
                 }
                 data to totals
             }
             queue.add {
                 if (token != chartToken.get()) {
+                    // the totals are kept dirty for the request that is applied
                     return@add
                 }
                 result.onSuccess { (data, total) ->
                     chart = data
-                    if (keys.size == 1) {
+                    chartIdentity = identity
+                    if (total != null) {
                         totals = total
+                        totalsDirty = false
+                    } else if (keys.size != 1) {
+                        totals = emptyMap()
                     }
                 }.onFailure { message = it.toString() }
             }
@@ -475,13 +621,16 @@ class StatsViewModel {
 
     private fun export(format: String, from: Long, to: Long) {
         val host = host ?: return
-        val data = chart ?: return
-        val file = host.exportDirectory().resolve(fileName(format)).toFile()
+        val data = chart
+        if (data == null || chartIdentity != viewIdentity() || data.times.isEmpty() || data.series.isEmpty()) {
+            message = I18n.translated("ui.no_data")
+            return
+        }
+        val file = uniquePath(host.exportDirectory(), fileName(format)).toFile()
         val group = group
-        val granularity = granularity
         val chartType = chartType
         val showKey = selectedKeys.size > 1
-        val showSource = group.sourceSelectable && selectedKeys.size == 1
+        val showSource = group.sourceSelectable
         val title = title(showKey)
         AllInStats.exporter.execute {
             val result = runCatching {
@@ -521,6 +670,26 @@ class StatsViewModel {
             "allinstats-${group.id}-${keys.size}-counters-${granularity.id}"
         }
         return name.replace(Regex("[^A-Za-z0-9_.-]"), "_") + "." + format
+    }
+
+    /**
+     * The exports of another range, player or world would otherwise overwrite the file of the same
+     * name, so an existing file gets a number.
+     */
+    private fun uniquePath(directory: Path, name: String): Path {
+        var file = directory.resolve(name)
+        if (!file.toFile().exists()) {
+            return file
+        }
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        val extension = if (dot > 0) name.substring(dot) else ""
+        var index = 1
+        while (file.toFile().exists()) {
+            file = directory.resolve("$base-$index$extension")
+            index++
+        }
+        return file
     }
 
     companion object {

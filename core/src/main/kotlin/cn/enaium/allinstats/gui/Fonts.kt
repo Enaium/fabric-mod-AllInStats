@@ -22,6 +22,8 @@
 
 package cn.enaium.allinstats.gui
 
+import cn.enaium.allinstats.AllInStats
+import cn.enaium.allinstats.i18n.I18n
 import cn.enaium.fabric.imgui.font.ImGuiFonts
 import imgui.ImFont
 import imgui.ImGui
@@ -60,8 +62,27 @@ object StatsFonts {
         context = ImGui.getCurrentContext().ptr
         // the default font stays the default of the context, the interface pushes its own font
         font = ImGuiFonts.load(
-            atlas, ImGuiFonts.Request(FONT_SIZE, null, Locale.getDefault(), "AllInStats")
+            atlas, ImGuiFonts.Request(FONT_SIZE, null, locale(), "AllInStats")
         )
+    }
+
+    /**
+     * The interface is shipped in english and chinese and the names of the objects are translated
+     * with the language of the game, so a font that can render them is picked from the selected
+     * languages and not only from the language of the operating system.
+     */
+    private fun locale(): Locale {
+        val game = AllInStats.gameLanguage
+        if (game.startsWith("zh") || I18n.language.startsWith("zh")) {
+            return Locale.SIMPLIFIED_CHINESE
+        }
+        if (game.startsWith("ja")) {
+            return Locale.JAPANESE
+        }
+        if (game.startsWith("ko")) {
+            return Locale.KOREAN
+        }
+        return Locale.getDefault()
     }
 
     /**

@@ -22,9 +22,17 @@
 
 package cn.enaium.allinstats
 
+import cn.enaium.allinstats.db.BucketKey
 import cn.enaium.allinstats.db.CounterRow
 import cn.enaium.allinstats.db.StatsDatabase
+import cn.enaium.allinstats.db.StatsRecorder
+import cn.enaium.allinstats.model.StatGroup
+import cn.enaium.allinstats.model.StatSource
+import cn.enaium.allinstats.model.StatType
+import cn.enaium.allinstats.query.StatsRepository
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 
@@ -96,6 +104,52 @@ class StatsDatabaseTest {
         assertEquals(180_000L, db.lastBucket("world", "other") ?: 0L)
         assertEquals(240_000L, db.lastBucket("world", "player") ?: 0L)
         assertEquals(240_000L, db.lastBucket("world", null) ?: 0L)
+    }
+
+    @Test
+    fun `the item category queries the counters that are recorded without a source`() {
+        // the dropped items are counted with the empty source, they would be filtered out otherwise
+        assertTrue(StatsRepository.sourceFilter(StatGroup.ITEM, listOf(StatSource.PICKUP))!!.contains(""))
+        assertEquals(listOf("fishing"), StatsRepository.sourceFilter(StatGroup.FISHING, listOf(StatSource.PICKUP)))
+    }
+
+    @Test
+    fun `counters are only released after they are written`() {
+        val recorder = StatsRecorder(1_000L)
+        val key = BucketKey("world", "player", "block_broken", "minecraft:stone", "", 0L)
+        // the first write is not delayed, the interval starts with it
+        assertTrue(recorder.take(10_000L).isEmpty())
+        recorder.record(key, 5L, 10_000L)
+        assertFalse(recorder.due(10_500L))
+        assertTrue(recorder.due(11_000L))
+        val rows = recorder.take(11_000L)
+        assertEquals(5L, rows.single().amount)
+        // a failed write can take the counters again
+        assertEquals(5L, recorder.take(12_000L).single().amount)
+        recorder.written(rows)
+        assertTrue(recorder.take(12_500L).isEmpty())
+    }
+
+    @Test
+    fun `a fishing catch is not counted again when it is picked up`() {
+        val game = Files.createTempDirectory("allinstats-game")
+        assertTrue(AllInStats.initialize(game))
+        AllInStats.world("fishing-world", "Fishing World")
+        AllInStats.record(StatType.ITEM_ACQUIRED, "minecraft:cod", StatSource.FISHING, 2L, "player-fishing")
+        AllInStats.record(StatType.ITEM_ACQUIRED, "minecraft:cod", StatSource.PICKUP, 2L, "player-fishing")
+        AllInStats.record(StatType.ITEM_ACQUIRED, "minecraft:cod", StatSource.PICKUP, 1L, "player-fishing")
+        AllInStats.flushBlocking()
+        val totals = AllInStats.db!!.totals(
+            "fishing-world",
+            "player-fishing",
+            listOf("item_acquired"),
+            null,
+            "minecraft:cod",
+            0,
+            Long.MAX_VALUE,
+        ).associate { it.source to it.total }
+        assertEquals(2L, totals["fishing"])
+        assertEquals(1L, totals["pickup"])
     }
 
     @Test
